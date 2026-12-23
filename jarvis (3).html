@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#06182e">
+<meta name="description" content="JARVIS, asistente personal con voz e inteligencia artificial.">
+<title>JARVIS — Asistente personal</title>
+<style>
+:root{color-scheme:dark;--cyan:#36d7ff;--blue:#087fc2;--panel:#07192b;--line:#174b6c}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 18%,#0b2b49 0,#030b15 58%,#01040a 100%);color:#edf8ff;font:15px/1.5 system-ui,Arial,sans-serif}
+main{width:min(100% - 28px,620px);margin:auto;padding:22px 0 36px;display:flex;flex-direction:column;align-items:center;gap:14px}
+header{width:100%;display:flex;justify-content:space-between;align-items:center;color:#8dbbd4;font-size:12px;letter-spacing:3px}
+#clock{font-size:20px;color:#eafaff;letter-spacing:1px}
+h1{font-size:clamp(25px,7vw,38px);letter-spacing:8px;margin:3px 0 0;text-shadow:0 0 22px #27bfff88}
+#sub{font-size:11px;letter-spacing:4px;color:#4fbde8}
+canvas{width:min(78vw,330px);aspect-ratio:1;display:block;touch-action:none}
+#status{min-height:24px;color:#71dfff;font-size:13px}
+#you,#answer{width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
+#you{color:#9fc5d9;text-align:right;font-size:13px}
+#answer{min-height:74px;max-height:32vh;overflow:auto;border:1px solid #123d5c;background:#041323bb;border-radius:16px;padding:15px;text-align:left}
+.row{display:flex;gap:9px;width:100%;flex-wrap:wrap;justify-content:center}
+button,input{font:inherit;border-radius:12px;border:1px solid var(--line);background:#0a2035;color:#effaff;padding:11px 14px}
+button{cursor:pointer;transition:.15s}button:hover{border-color:var(--cyan);box-shadow:0 0 15px #18bfff33}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{background:linear-gradient(135deg,#087fc2,#07518c);border:0;font-weight:700}
+input{min-width:0;flex:1}
+form{width:100%}
+#question{min-width:0}
+details{width:100%;border:1px solid #123d5c;border-radius:14px;padding:12px;background:#04132388}
+summary{cursor:pointer;color:#91b9ce}
+small,.note{color:#83a9bd;font-size:12px}
+a{color:#62dcff}
+footer{color:#527b92;font-size:11px;text-align:center}
+.pulse{filter:drop-shadow(0 0 12px #30d9ff)}
+</style>
+</head>
+<body>
+<main>
+<header><span id="daypart">SISTEMA EN LÍNEA</span><span id="clock">--:--:--</span></header>
+<div><h1>J.A.R.V.I.S.</h1><div id="sub">ASISTENTE PERSONAL</div></div>
+<canvas id="orb" width="600" height="600" aria-label="Esfera animada de JARVIS"></canvas>
+<div id="status" role="status" aria-live="polite">Sistema listo. A sus órdenes.</div>
+<div id="you"></div>
+<div id="answer">Hola. Soy JARVIS. Puedes escribirme o usar el botón de voz.</div>
+<div class="row">
+<button class="primary" id="listen">🎙 Hablar</button>
+<button id="stop">■ Silenciar</button>
+<button id="weather">☁ Ver clima</button>
+</div>
+<form class="row" id="form">
+<input id="question" placeholder="Escribe una orden o pregunta…" autocomplete="off" required>
+<button class="primary" type="submit">Enviar</button>
+</form>
+<details>
+<summary>Configuración de voz</summary>
+<div class="row" style="margin-top:10px">
+<label for="voice" class="note">Voz:</label><select id="voice" style="flex:1;min-width:0;background:#0a2035;color:white;border:1px solid #174b6c;border-radius:10px;padding:8px"></select>
+<button id="toggleVoice">Voz activada</button>
+</div>
+<p class="note">El reconocimiento de voz depende del navegador. En algunos dispositivos funciona mejor en Chrome y mediante HTTPS.</p>
+</details>
+<details>
+<summary>Estado de conexión</summary>
+<p class="note">La inteligencia artificial necesita un servidor seguro. Nunca pegues una clave API secreta en este archivo HTML.</p>
+<label class="note" for="endpoint">URL del endpoint seguro (opcional):</label>
+<div class="row"><input id="endpoint" placeholder="https://tu-servidor.com/api/chat"><button id="saveEndpoint">Guardar URL</button></div>
+<div id="connection" class="note">Modo local.</div>
+</details>
+<footer>JARVIS · Interfaz web · Protege tus claves API</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let mode="idle",history=[],voiceOn=true,recognition=null;
+function setStatus(s,m="idle"){mode=m;$("status").textContent=s;$("orb").classList.toggle("pulse",m!=="idle");}
+function speak(text){
+ if(!voiceOn||!("speechSynthesis" in window))return;
+ speechSynthesis.cancel();
+ const clean=text.replace(/https?:\\/\\/\\S+/g,"").replace(/[*#_`]/g,"");
+ const utter=new SpeechSynthesisUtterance(clean.slice(0,3500));utter.lang="es-CO";
+ const selected=$("voice").value;
+ const voices=speechSynthesis.getVoices();
+ if(selected){const v=voices.find(x=>x.name===selected);if(v)utter.voice=v;}
+ speechSynthesis.speak(utter);
+}
+function answer(text){$("answer").textContent=text;speak(text);}
+async function ask(q){
+ if(mode==="thinking")return;
+ $("you").textContent="TÚ: "+q;setStatus("Procesando solicitud…","thinking");$("answer").textContent="Un momento…";
+ try{
+  const endpoint = localStorage.getItem("jarvis_endpoint") || "";
+  if (!endpoint) throw new Error("Para activar respuestas de IA, configura un endpoint seguro en el servidor. La clave API no debe guardarse en este HTML.");
+  const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:q,history})});
+  const data=await r.json();
+  if(!r.ok)throw new Error(data.error||"No se pudo conectar con JARVIS.");
+  const reply=data.reply||"No recibí una respuesta.";
+  history=[...history,{role:"user",content:q},{role:"assistant",content:reply}].slice(-12);
+  answer(reply);setStatus("Respuesta lista.","idle");
+ }catch(e){answer("No pude conectar con el servidor. "+e.message);setStatus("Error de conexión.","idle");}
+}
+$("form").addEventListener("submit",e=>{e.preventDefault();const q=$("question").value.trim();if(q){$("question").value="";ask(q);}});
+$("stop").onclick=()=>{speechSynthesis.cancel();setStatus("Voz detenida.","idle");};
+$("toggleVoice").onclick=()=>{voiceOn=!voiceOn;$("toggleVoice").textContent=voiceOn?"Voz activada":"Voz desactivada";if(!voiceOn)speechSynthesis.cancel();};
+function loadVoices(){const list=speechSynthesis.getVoices().filter(v=>v.lang.toLowerCase().startsWith("es"));$("voice").innerHTML="";list.forEach(v=>{const o=document.createElement("option");o.value=v.name;o.textContent=v.name+" ("+v.lang+")";$("voice").append(o);});}
+if("speechSynthesis" in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices;}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SR){recognition=new SR();recognition.lang="es-CO";recognition.interimResults=false;recognition.maxAlternatives=1;
+ recognition.onstart=()=>setStatus("Escuchando…","listening");
+ recognition.onresult=e=>{const q=e.results[0][0].transcript;$("question").value=q;ask(q);};
+ recognition.onerror=e=>setStatus("No se pudo reconocer la voz: "+e.error,"idle");
+ recognition.onend=()=>{if(mode==="listening")setStatus("Sistema listo.","idle");};
+ $("listen").onclick=()=>{speechSynthesis.cancel();try{recognition.start();}catch(e){setStatus("El micrófono ya está activo.","listening");}};
+}else{$("listen").disabled=true;$("listen").textContent="Voz no compatible";}
+$("weather").onclick=()=>{
+ if(!navigator.geolocation){setStatus("Este navegador no permite ubicación.","idle");return;}
+ $("weather").disabled=true;$("weather").textContent="Buscando…";
+ navigator.geolocation.getCurrentPosition(async p=>{
+  try{
+   const url=`https://api.open-meteo.com/v1/forecast?latitude=${p.coords.latitude}&longitude=${p.coords.longitude}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=precipitation_probability_max&timezone=auto&forecast_days=1`;
+   const r=await fetch(url);if(!r.ok)throw new Error();const d=await r.json();
+   const c=d.current,txt=`Clima actual: ${Math.round(c.temperature_2m)} grados Celsius. Humedad ${c.relative_humidity_2m} por ciento. Viento ${Math.round(c.wind_speed_10m)} kilómetros por hora. Probabilidad máxima de lluvia hoy: ${d.daily.precipitation_probability_max[0]} por ciento.`;
+   answer(txt);setStatus("Datos meteorológicos recibidos.","idle");
+  }catch(e){answer("No pude consultar el clima en este momento.");setStatus("Error al consultar el clima.","idle");}
+  $("weather").disabled=false;$("weather").textContent="☁ Ver clima";
+ },()=>{$("weather").disabled=false;$("weather").textContent="☁ Ver clima";setStatus("Permite el acceso a la ubicación para consultar el clima.","idle");},{timeout:12000});
+};
+function clock(){const d=new Date(),h=d.getHours();$("clock").textContent=d.toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit",second:"2-digit"});$("daypart").textContent=h<5?"MODO NOCTURNO":h<12?"BUENOS DÍAS":h<18?"BUENAS TARDES":"BUENAS NOCHES";}
+clock();setInterval(clock,1000);
+$("endpoint").value = localStorage.getItem("jarvis_endpoint") || "";
+$("connection").textContent = localStorage.getItem("jarvis_endpoint")
+ ? "Endpoint configurado. La conexión se comprobará al enviar un mensaje."
+ : "Modo local: voz y clima disponibles. La IA requiere un servidor seguro.";
+$("saveEndpoint").onclick = () => {
+ const value = $("endpoint").value.trim();
+ if (value && !/^https:\/\//i.test(value)) { setStatus("Usa una dirección HTTPS segura.","idle"); return; }
+ localStorage.setItem("jarvis_endpoint", value);
+ $("connection").textContent = value ? "Endpoint guardado en este dispositivo." : "Endpoint eliminado.";
+ setStatus("Configuración guardada.","idle");
+};
+// Núcleo visual animado
+const canvas=$("orb"),ctx=canvas.getContext("2d"),TAU=Math.PI*2;let rotation=0;
+function draw(t){ctx.clearRect(0,0,600,600);rotation+=mode==="thinking"?.025:.008;
+ const pulse=1+Math.sin(t/500)*.035;
+ for(const [r,w,c] of [[130*pulse,7,"#25caff"],[170,2,"#145477"],[205,3,"#32cfff"]]){ctx.beginPath();ctx.arc(300,300,r,0,TAU);ctx.strokeStyle=c;ctx.lineWidth=w;ctx.stroke();}
+ for(let i=0;i<100;i++){const a=i/100*TAU-rotation,r1=218,r2=mode==="thinking"?265:245;ctx.beginPath();ctx.moveTo(300+Math.cos(a)*r1,300+Math.sin(a)*r1);ctx.lineTo(300+Math.cos(a)*r2,300+Math.sin(a)*r2);ctx.strokeStyle=i%5===0?"#a7f0ff":"#197eae";ctx.lineWidth=i%5===0?3:1.5;ctx.stroke();}
+ const grad=ctx.createRadialGradient(275,270,5,300,300,110*pulse);grad.addColorStop(0,"#ffffff");grad.addColorStop(.25,"#9cf3ff");grad.addColorStop(.7,mode==="thinking"?"#e9ad43":"#079cdb");grad.addColorStop(1,"#00508000");ctx.fillStyle=grad;ctx.beginPath();ctx.arc(300,300,110*pulse,0,TAU);ctx.fill();
+ requestAnimationFrame(draw);
+}requestAnimationFrame(draw);
+</script>
+</body></html>
